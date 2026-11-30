@@ -218,6 +218,33 @@ def convert_conversation(conversation, messages, mapping=None):
     return events
 
 
+def _project_tool(name, args):
+    """Resolve an archived MCP invocation without changing its source evidence."""
+    from .calls import SHELL_TOOLS, tool_kind
+
+    if name == "api_tool.call_tool":
+        path = args.get("path")
+        nested = args.get("args")
+        match = re.fullmatch(
+            r"/([A-Za-z0-9][A-Za-z0-9 _-]*)/link_[0-9a-fA-F]{32}/([A-Za-z0-9_]+)",
+            path if isinstance(path, str) else "",
+        )
+        if match and isinstance(nested, dict):
+            server, action = match.groups()
+            name = "mcp__" + re.sub(r"[ -]+", "_", server) + "__" + action
+            args = nested
+    kind = tool_kind(name)
+    if kind in SHELL_TOOLS:
+        command = args.get("command") or args.get("cmd")
+        if isinstance(command, str):
+            return kind, dict(args, command=command)
+    if kind in ("edit", "read"):
+        path = args.get("file_path") or args.get("path") or args.get("relative_path")
+        if isinstance(path, str):
+            return kind, dict(args, file_path=path)
+    return name, args
+
+
 def abpt_calls(lines):
     """Project real tool observations to the shared trace tuple contract."""
     for line in lines:
@@ -229,16 +256,10 @@ def abpt_calls(lines):
             continue
         name = event.get("tool_name") or "chatgpt.tool"
         args = event.get("tool_args") or {"input_text": event.get("input_text", "")}
+        if not isinstance(args, dict):
+            args = {}
+        name, args = _project_tool(name, args)
         outcome = event.get("outcome")
-        # Promote known command-execution tools only when the actual command is present.
-        # Unknown exit statuses remain unknown even with observed output.
-        if name in (
-            "mcp__Remote_Desktop_Commander__start_process",
-            "functions.shell",
-            "functions.command",
-            "exec_command",
-        ) and isinstance(args.get("command"), str):
-            name = "bash"
         success = (
             True
             if outcome == "verified_success"

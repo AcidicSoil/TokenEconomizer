@@ -229,3 +229,48 @@ def test_empty_canonical_invocation_remains_a_tool_call():
     assert calls[0]["tool_name"] == "web.run"
     assert calls[0]["input_text"] == ""
     assert calls[0]["outcome"] == "unverified"
+
+
+def test_wrapped_mcp_tool_is_resolved_without_inventing_success():
+    from tokeneconomizer.trace import set_tool_roles
+
+    event = {
+        "type": "abpt_tool_call",
+        "tool_name": "api_tool.call_tool",
+        "tool_args": {
+            "path": "/Remote Desktop Commander/link_0123456789abcdef0123456789abcdef/start_process",
+            "args": {"command": "uv run pytest -q"},
+        },
+        "outcome": "observed_output",
+        "output_text": "",
+    }
+    set_tool_roles(["mcp__Remote_Desktop_Commander__start_process=shell"])
+    try:
+        assert list(abpt_calls([json.dumps(event)])) == [
+            ("bash", {"command": "uv run pytest -q"}, "", None)
+        ]
+        assert event["tool_name"] == "api_tool.call_tool"
+    finally:
+        set_tool_roles(())
+
+
+def test_wrapped_edit_and_read_roles_use_actual_arguments():
+    from tokeneconomizer.trace import set_tool_roles
+
+    set_tool_roles(["mcp__Remote_Desktop_Commander__edit_block=edit",
+                    "mcp__Remote_Desktop_Commander__read_file=read"])
+    try:
+        for action, role, args in [
+            ("edit_block", "edit", {"file_path": "src/app.py"}),
+            ("read_file", "read", {"path": "src/app.py"}),
+        ]:
+            event = {"type": "abpt_tool_call", "tool_name": "api_tool.call_tool",
+                     "tool_args": {"path": "/Remote Desktop Commander/link_0123456789abcdef0123456789abcdef/" + action,
+                                   "args": args},
+                     "outcome": "observed_output"}
+            name, projected, _, outcome = next(abpt_calls([json.dumps(event)]))
+            assert name == role
+            assert projected["file_path"] == "src/app.py"
+            assert outcome is None
+    finally:
+        set_tool_roles(())

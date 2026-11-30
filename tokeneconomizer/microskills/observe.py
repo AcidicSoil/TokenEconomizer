@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass
 
 from ..trace import SHELL_TOOLS, call_cwds, load_trajectory, strip_rtk_prefix, tool_kind
+from ..trace.calls import unwrap_wsl
 from .lifecycle import edited_files, edited_pyfiles
 
 
@@ -92,7 +93,7 @@ GENERIC = Vocabulary(
 # `<tool> build`, `npm run lint`, ...: what a generic reading counts as building or checking.
 BUILD_SUBS = frozenset({"build", "check", "compile", "lint", "vet", "typecheck", "type-check",
                         "clippy", "package", "verify", "fmt", "format"})
-_RUN_SCRIPT_HEADS = frozenset({"npm", "yarn", "pnpm", "bun"})
+_RUN_SCRIPT_HEADS = frozenset({"npm", "yarn", "pnpm", "bun", "mise"})
 
 DEFAULT_VOCAB = PYTHON_GIT
 GIT_FETCH_SUBS = frozenset({"fetch", "clone", "pull", "ls-remote"})
@@ -214,7 +215,7 @@ _PROBE_HIT = {
 # --------------------------------------------------------------------------------------
 def unwrap(cmd):
     """Strip an agent's `/bin/bash -lc "<cmd>"` wrapper, if present."""
-    cmd = cmd or ""
+    cmd = unwrap_wsl(cmd or "")
     m = _WRAP_RE.match(cmd.strip())
     if not m:
         return cmd
@@ -400,6 +401,12 @@ def classify_command(cmd, call_index=0, vocab=None, cwd="", root=None, top=None)
                 continue
             prefix = (prefix + " " if prefix else "") + " ".join(["pixi run", *opts])
         m = _TOOL_RUN_RE.match(body)
+        if m and vocab.generic and m.group(1) in _RUN_SCRIPT_HEADS:
+            task = body[m.end():].split(None, 1)
+            if m.group(0).split()[1] == "run" and task and (
+                task[0].split(":", 1)[0] in BUILD_SUBS | {"test"}
+            ):
+                m = None
         if m:
             launcher = [f"{m.group(1)} run"]
             body = body[m.end():]

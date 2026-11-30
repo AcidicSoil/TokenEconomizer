@@ -23,6 +23,9 @@ from ..trace.abpt import (
     open_archive,
     read_mapping,
 )
+from ..trace import SHELL_TOOLS, load_trajectory
+from ..trace.calls import tool_role_scope
+from .config import load_config
 from .paths import repo_identity, state_root
 from .store import Store
 from .workflow_reviews import (
@@ -37,7 +40,7 @@ from .workflow_reviews import (
 from .workflows import build_candidates, extract_episodes
 
 SNIPPET_LENGTH = 800
-CORPUS_SCHEMA_VERSION = 2
+CORPUS_SCHEMA_VERSION = 3
 
 
 def _key(value):
@@ -52,7 +55,7 @@ def _snapshot_dir(store, manifest):
     return Path(store.path("revisions", manifest["revision_dir"]))
 
 
-def _source_meta(database, project_id, repo, limit, data_root, connection):
+def _source_meta(database, project_id, repo, limit, data_root, connection, env=None):
     if repo is not None:
         root = Path(repo).resolve()
         if not (root / ".git").exists():
@@ -60,7 +63,11 @@ def _source_meta(database, project_id, repo, limit, data_root, connection):
         repo_binding = {"path": str(root), "key": repo_identity(str(root)).key}
     else:
         repo_binding = None
+    config_root = Path(state_root(env))
+    repo_dir = config_root / "repos" / repo_binding["key"] if repo_binding else None
+    roles = load_config(config_root, repo_dir=repo_dir, env=env).tool_roles
     return {
+        "tool_roles": roles,
         "source": str(Path(database).resolve()),
         "data_root": str(Path(data_root).resolve()),
         "project_id": project_id,
@@ -82,6 +89,7 @@ def _source_equal(left, right):
             "limit",
             "journal",
             "schema_version",
+            "tool_roles",
         )
     )
 
@@ -129,7 +137,6 @@ def _learn_project(source, output, limit, data_root, database):
                 stream.writelines(
                     json.dumps(event, ensure_ascii=False) + "\n" for event in events
                 )
-            learner.update(str(trace), iid=conversation["id"])
             episodes.extend(extract_episodes(events))
             verified_events = [
                 event
@@ -137,6 +144,14 @@ def _learn_project(source, output, limit, data_root, database):
                 if event["type"] == "abpt_tool_call"
                 and event["outcome"].startswith("verified_")
             ]
+            # The generic learner infers outcomes from output text. Give it only
+            # source-verified calls; observed-only events remain in the evidence index.
+            verified_trace = trace.with_name("verified.jsonl")
+            verified_trace.write_text(
+                "".join(json.dumps(event, ensure_ascii=False) + "\n"
+                        for event in verified_events), encoding="utf-8"
+            )
+            learner.update(str(verified_trace), iid=conversation["id"])
             for fid, verdict in (learner.last_digest or {}).get("verdicts", {}).items():
                 if verdict[0] == "confirm" and verified_events:
                     records = fact_sources.setdefault(fid, [])
@@ -149,7 +164,13 @@ def _learn_project(source, output, limit, data_root, database):
                                 ],
                             }
                         )
-            signals = state_from_trajectory(str(trace)).snapshot()
+            calls = load_trajectory(str(trace))
+            for name, args, _, _ in calls:
+                if name in SHELL_TOOLS and isinstance(args.get("command"), str):
+                    counts["classified_shell_calls"] += 1
+                elif name in ("edit", "read") and isinstance(args.get("file_path"), str):
+                    counts[f"classified_{name}_calls"] += 1
+            signals = state_from_trajectory(str(trace), load_trajectory=lambda _: calls).snapshot()
             counts["sessions"] += 1
             counts["error_outputs"] += signals["error_outputs"]
             for event in events:
@@ -252,7 +273,7 @@ def import_project(
             with closing(open_archive(database)) as connection:
                 connection.execute("begin")
                 source = _source_meta(
-                    database, project_id, repo, limit, data_root, connection
+                    database, project_id, repo, limit, data_root, connection, env
                 )
                 current = store.read("current.json") or {}
                 if (
@@ -263,9 +284,10 @@ def import_project(
                 revisions = Path(store.ensure("revisions"))
                 staging = Path(tempfile.mkdtemp(prefix=".building-", dir=revisions))
                 try:
-                    details = _learn_project(
-                        source, staging, limit, data_root, connection
-                    )
+                    with tool_role_scope(source["tool_roles"]):
+                        details = _learn_project(
+                            source, staging, limit, data_root, connection
+                        )
                     revision_dir = (
                         _key(json.dumps(source, sort_keys=True))
                         + "-"

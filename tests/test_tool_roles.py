@@ -70,3 +70,39 @@ def test_micro_skills_read_an_mcp_shell_tool_and_edit_tool(roles, tmp_path):
     digest = observe.observe_task(p)
     assert digest["edited"] == ["mod.py"]
     assert [o.intent for o in digest["obs"]] == ["run_tests"]
+
+
+def test_wsl_shell_wrapper_uses_existing_verification_classifiers():
+    from tokeneconomizer.loopguard.turn import status_of_tests
+
+    for command in (
+        "wsl.exe -d Ubuntu-24.04-D -- bash -lc 'uv run pytest -q'",
+        "wsl --distribution Ubuntu --exec /bin/bash -lc 'rtk proxy pnpm run test'",
+    ):
+        assert status_of_tests(command) == "own"
+        assert any(o.intent == "run_tests" for o in
+                   observe.classify_command(command, vocab=observe.GENERIC))
+    assert status_of_tests("wsl.exe -d Ubuntu -- bash -lc 'pytest --collect-only'") is None
+    assert status_of_tests("wsl.exe -d Ubuntu -- bash -lc 'echo pytest'") is None
+
+
+def test_mise_named_test_task_uses_existing_verification_classifiers():
+    from tokeneconomizer.loopguard.turn import status_of_tests
+
+    assert status_of_tests("mise run test") == "own"
+    assert status_of_tests("mise run --dry-run test") is None
+    assert status_of_tests("mise run lint") is None
+    assert any(o.intent == "run_tests" for o in
+               observe.classify_command("mise run test", vocab=observe.GENERIC))
+
+
+def test_scoped_roles_restore_previous_live_configuration():
+    from tokeneconomizer.trace.calls import tool_role_scope
+
+    set_tool_roles(["mcp__example__read=read"])
+    try:
+        with tool_role_scope(["mcp__example__read=edit"]):
+            assert tool_kind("mcp__example__read") == "edit"
+        assert tool_kind("mcp__example__read") == "read"
+    finally:
+        set_tool_roles(())

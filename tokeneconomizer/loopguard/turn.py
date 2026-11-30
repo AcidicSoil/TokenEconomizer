@@ -22,6 +22,7 @@ import shlex
 import time
 
 from ..trace import RTK_WORDS
+from ..trace.calls import unwrap_wsl
 from .rules import DEFAULT_THRESHOLDS, assess_abort, is_stuck, nudge_text
 from .shell_edits import (_split_heredocs, fold_shell_edits, shell_edit_targets,
                           shell_revert_targets)
@@ -63,7 +64,7 @@ VERIFY_RE = re.compile(
     r"concurrency|debug|save-signal)(?:=|\s+)\S+|-[-\w]+))*\s+"
     r"(?:-m\s+(?:pytest|unittest)|(?:[\w.\-]+/)*(?:manage\.py\s+test|runtests(?:\.py)?))|"
     r"manage\.py\s+test|runtests(?:\.py)?|jest|vitest|mocha|ava|playwright\s+test|"
-    r"(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test|go\s+test|cargo\s+(?:test|nextest)|"
+    r"(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test|mise\s+run\s+test(?::[\w:-]+)?|go\s+test|cargo\s+(?:test|nextest)|"
     r"(?:mvn|mvnw|\./mvnw)" + _UNLESS_MVN_SKIPS_TESTS + r"\s+(?:\S+\s+)*test|"
     # also a Gradle subproject's test task by its path, `./gradlew :app:test`, but not an
     # option's value (`--exclude-task=:app:test`) or a task of a subproject named `test`
@@ -158,6 +159,7 @@ def _pieces(cmd):
     quoted text masked and heredoc bodies left out, and whether it sets `pipefail`. A command
     recorded as `bash -lc '<script>'` (Codex) is split by its script: its heredocs are read
     there, since one that ends the script closes on `EOF'`, not on a line of its own."""
+    cmd = unwrap_wsl(cmd)
     try:
         parts = shlex.split(cmd)
     except ValueError:

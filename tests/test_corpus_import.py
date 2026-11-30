@@ -466,3 +466,51 @@ def test_manual_review_survives_real_archive_replay_and_becomes_stale(
     assert (
         corpus.import_project(database, project, data_root=tmp_path)["changed"] is False
     )
+
+
+def test_role_configuration_changes_corpus_revision(tmp_path, monkeypatch):
+    monkeypatch.setenv("TOKENECONOMIZER_HOME", str(tmp_path / "state"))
+    database, con = _archive(tmp_path)
+    _mapping(tmp_path)
+    _insert(con, "project-x", 1)
+    con.commit()
+    first = corpus.import_project(database, "project-x", data_root=tmp_path)
+    monkeypatch.setenv("TE_TOOL_ROLES", "mcp__example__run=shell")
+    changed = corpus.import_project(database, "project-x", data_root=tmp_path)
+    assert changed["changed"]
+    assert changed["revision_dir"] != first["revision_dir"]
+    assert changed["tool_roles"] == ["mcp__example__run=shell"]
+    assert not corpus.import_project(database, "project-x", data_root=tmp_path)["changed"]
+    con.close()
+
+
+def test_observed_mcp_shell_calls_are_classified_but_cannot_teach_facts(tmp_path, monkeypatch):
+    monkeypatch.setenv("TOKENECONOMIZER_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("TE_TOOL_ROLES", "mcp__Remote_Desktop_Commander__start_process=shell")
+    database, con = _archive(tmp_path)
+    mapping = {}
+    for n in range(1, 5):
+        sid = f"c{n}"
+        _insert(con, "project-x", n)
+        call = con.execute("select record_json from archive_messages where message_id=?",
+                           ("t" + sid,)).fetchone()
+        row = json.loads(call[0])
+        row["text"] = json.dumps({
+            "path": "/Remote Desktop Commander/link_0123456789abcdef0123456789abcdef/start_process",
+            "args": {"command": "pytest"},
+        })
+        con.execute("update archive_messages set record_json=? where message_id=?",
+                    (json.dumps(row), "t" + sid))
+        mapping["t" + sid] = {"message": {"recipient": "api_tool.call_tool",
+                                          "author": {"role": "assistant"}}}
+        mapping["o" + sid] = {"message": {"author": {"role": "tool",
+                                                      "name": "api_tool.call_tool"}}}
+    (tmp_path / "canonical/c1.json").write_text(json.dumps({"payload": {"mapping": mapping}}))
+    con.commit()
+    result = corpus.import_project(database, "project-x", data_root=tmp_path)
+    assert result["counts"]["classified_shell_calls"] == 4
+    assert result["counts"]["observed_output_calls"] == 4
+    assert result["counts"].get("verified_calls", 0) == 0
+    assert not result["rendered"]
+    assert not result["fact_sources"]
+    con.close()

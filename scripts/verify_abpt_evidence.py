@@ -87,7 +87,7 @@ def source_counts(connection, project, limit, data_root):
     return dict(counted), permitted
 
 
-def verify(database, scopes, report_path, data_root=None):
+def verify(database, scopes, report_path, data_root=None, tool_roles=None):
     database = Path(database).resolve()
     data_root = Path(data_root or database.parent.parent)
     report = {
@@ -102,6 +102,8 @@ def verify(database, scopes, report_path, data_root=None):
     ):
         initial = archive_revision(source)
         scoped_env = {"TOKENECONOMIZER_HOME": state}
+        if tool_roles:
+            scoped_env["TE_TOOL_ROLES"] = tool_roles
         for project, limit in scopes:
             expected, permitted = source_counts(source, project, limit, data_root)
             learned = corpus.import_project(
@@ -226,6 +228,7 @@ def main(argv=None):
         "--project", action="append", required=True, metavar="ABPT_PROJECT_ID:COUNT"
     )
     parser.add_argument("--data-root")
+    parser.add_argument("--tool-roles", help="Comma-separated tool=role mappings for isolated replay")
     parser.add_argument("--report", default="/tmp/te-abpt-evidence-replay.json")
     args = parser.parse_args(argv)
     scopes = []
@@ -234,7 +237,7 @@ def main(argv=None):
         if not separator or not project or not count.isdecimal() or int(count) < 1:
             parser.error("--project requires ABPT_PROJECT_ID:positive-count")
         scopes.append((project, int(count)))
-    verify(args.database, scopes, args.report, args.data_root)
+    verify(args.database, scopes, args.report, args.data_root, args.tool_roles)
 
 
 if __name__ == "__main__":

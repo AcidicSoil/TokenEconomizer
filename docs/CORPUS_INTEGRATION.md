@@ -197,3 +197,44 @@ approvals; those fixture scores are not measurements of real human-reviewed
 procedures. The configured local corpus has no persistent approved-workflow
 ledger yet. Human-labelled production cases are required before evaluating
 real-world relevance or considering automatic session integration.
+
+
+## Shared tool classification
+
+Schema version 3 records the effective upstream `tool_roles` in every revision.
+The global configuration, explicitly bound repository configuration, and
+`TE_TOOL_ROLES` use the existing configuration precedence. Changed roles trigger
+a new replay; unchanged source and policy leave the revision intact.
+
+The ChatGPT archive may store a tool call as `api_tool.call_tool` with
+`path: /Server/link_ID/action` and nested `args`. Trace projection resolves the
+stable server/action name, omitting connection identity. Original events,
+workflow signatures, source references and outcomes are retained. The shared
+role resolver handles the projected name and normalizes command/file arguments.
+A role is not evidence of execution: calls with no explicit verified outcome
+remain searchable observations, but only verified calls feed the fact learner.
+
+WSL shell invocations are unwrapped before existing command classifiers run.
+Named `mise run test` tasks and pnpm/yarn test scripts are recognized; the task's
+name alone does not establish that tests executed or passed.
+
+The isolated evidence verifier accepts `--tool-roles` for a reproducible replay.
+Its report records classified shell, edit and read counts alongside independently
+checked source call and outcome counts. It does not write the production corpus.
+
+```mermaid
+stateDiagram-v2
+  [*] --> ResolvePolicy
+  ResolvePolicy --> Unchanged: source and policy match
+  ResolvePolicy --> Replay: source or policy changed
+  Replay --> ProjectTrace
+  ProjectTrace --> VerifyOutcome
+  VerifyOutcome --> Learn: verified
+  VerifyOutcome --> EvidenceOnly: unknown
+  Learn --> Publish
+  EvidenceOnly --> Publish
+  Publish --> [*]
+  Unchanged --> [*]
+  Replay --> PreviousRevision: error
+  PreviousRevision --> [*]
+```
