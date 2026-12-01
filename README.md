@@ -541,3 +541,8 @@ result. It is not part of the installed plugin; the two share only `tokeneconomi
 ## License
 
 [`MIT LICENSE`](LICENSE).
+
+## Standalone agent skill
+
+Use the [standalone TokenEconomizer skill](docs/STANDALONE_SKILL.md) for scoped CLI inspection,
+learning and optional historical evidence retrieval alongside independent recall utilities.
